@@ -73,25 +73,27 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// ЗАГРУЗКА НА TELEGRAPH (Telegram CDN)
+// ЗАГРУЗКА НА CATBOX (бесплатный хостинг без регистрации)
 // ============================================
-async function uploadToTelegraph(buffer) {
+async function uploadToCatbox(buffer) {
   const form = new FormData();
-  form.append('file', buffer, {
+  form.append('reqtype', 'fileupload');
+  form.append('fileToUpload', buffer, {
     filename: 'image.jpg',
     contentType: 'image/jpeg',
   });
 
-  const response = await axios.post('https://telegra.ph/upload', form, {
+  const response = await axios.post('https://catbox.moe/user/api.php', form, {
     headers: form.getHeaders(),
     timeout: 60000,
   });
 
-  if (response.data && response.data[0] && response.data[0].src) {
-    return 'https://telegra.ph' + response.data[0].src;
+  const url = response.data?.trim();
+  if (url && url.startsWith('https://')) {
+    return url;
   }
 
-  throw new Error('Telegraph upload failed: ' + JSON.stringify(response.data));
+  throw new Error('Catbox upload failed: ' + JSON.stringify(response.data));
 }
 
 // ============================================
@@ -169,9 +171,9 @@ bot.action('generate', async (ctx) => {
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
-    // Загружаем на Telegraph (Telegram CDN)
-    console.log('☁️ Загружаю на Telegraph...');
-    const imageUrl = await uploadToTelegraph(buffer);
+    // Загружаем на catbox.moe (бесплатный хостинг без регистрации)
+    console.log('☁️ Загружаю на catbox.moe...');
+    const imageUrl = await uploadToCatbox(buffer);
     console.log('✅ URL:', imageUrl);
 
     // Удаляем "Рисую..."
