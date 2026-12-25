@@ -24,20 +24,18 @@ if (!process.env.GIGACHAT_CREDENTIALS) {
 // ИНИЦИАЛИЗАЦИЯ
 // ============================================
 const bot = new Telegraf(BOT_TOKEN, {
-  handlerTimeout: 300000, // 5 минут на обработку одного update
+  handlerTimeout: 300000, // 5 минут на обработку
 });
 
 const giga = new GigaChat({
-  timeout: 600, // 10 минут на запрос к GigaChat
+  timeout: 600,
   model: 'GigaChat',
   httpsAgent: new Agent({ rejectUnauthorized: false }),
 });
 
-// Глобальный обработчик ошибок — чтобы бот НЕ падал
+// Глобальный обработчик ошибок
 bot.catch((err, ctx) => {
   console.error('❌ Ошибка в боте:', err.message);
-  console.error('Stack:', err.stack);
-  
   try {
     ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
   } catch {}
@@ -88,18 +86,37 @@ bot.start((ctx) => {
 });
 
 // ============================================
+// УТИЛИТА: Отправка с retry
+// ============================================
+async function sendPhotoWithRetry(ctx, photo, caption, maxRetries = 3) {
+  for (let i = 0; i < maxRetries; i++) {
+    try {
+      console.log(`📤 Попытка отправки ${i + 1}/${maxRetries}...`);
+      await ctx.replyWithPhoto(photo, { caption });
+      console.log('✅ Картинка отправлена!');
+      return true;
+    } catch (error) {
+      console.error(`❌ Попытка ${i + 1} не удалась:`, error.message);
+      if (i < maxRetries - 1) {
+        console.log('⏳ Жду 2 секунды перед повтором...');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+  }
+  return false;
+}
+
+// ============================================
 // ГЕНЕРАЦИЯ
 // ============================================
 
 bot.action('generate', async (ctx) => {
-  // СРАЗУ отвечаем Telegram (иначе таймаут callback 30 сек)
   try {
     await ctx.answerCbQuery();
   } catch (e) {
     console.warn('answerCbQuery error:', e.message);
   }
 
-  // Показываем процесс
   try {
     await ctx.editMessageText('Рисую...');
   } catch (e) {
@@ -110,7 +127,6 @@ bot.action('generate', async (ctx) => {
     console.log('🎨 Запрос к GigaChat...');
     const startTime = Date.now();
 
-    // Запрос к GigaChat с явным timeout
     const resp = await Promise.race([
       giga.chat({
         messages: [{ role: 'user', content: PROMPT }],
@@ -136,6 +152,15 @@ bot.action('generate', async (ctx) => {
     console.log('📥 Скачиваю картинку:', detectedImage.uuid);
     const imageData = await giga.getImage(detectedImage.uuid);
 
+    // Проверяем что данные есть
+    if (!imageData || !imageData.content) {
+      console.error('❌ imageData пустой или без content');
+      await ctx.reply('❌ Не удалось получить картинку...', keyboard);
+      return;
+    }
+
+    console.log('📊 Размер картинки:', imageData.content.length, 'байт');
+
     // Извлекаем текст
     const textCaption = content
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
@@ -144,19 +169,26 @@ bot.action('generate', async (ctx) => {
     // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    console.log('📤 Отправляю картинку...');
+    // Конвертируем в Buffer
+    const buffer = Buffer.from(imageData.content, 'binary');
+    console.log('📦 Buffer размер:', buffer.length, 'байт');
 
-    await ctx.replyWithPhoto(
-      { source: Buffer.from(imageData.content, 'binary') },
+    // Отправляем с retry
+    const success = await sendPhotoWithRetry(
+      ctx,
+      { source: buffer },
       {
         caption: textCaption || 'Love is... 🤍',
         ...keyboard,
       }
     );
 
-    console.log('✅ Готово!');
+    if (!success) {
+      await ctx.reply('❌ Не удалось отправить картинку... Попробуй ещё раз!', keyboard);
+    }
   } catch (error) {
     console.error('❌ Ошибка генерации:', error.message);
+    console.error('Stack:', error.stack);
     try { await ctx.deleteMessage(); } catch {}
     await ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
   }
