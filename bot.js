@@ -75,15 +75,7 @@ const keyboard = Markup.inlineKeyboard([
 // ============================================
 
 bot.start((ctx) => {
-  ctx.reply(
-    '🎴 *Генератор вкладышей из жвачки*\n\n' +
-    '_Love is... нажимать на кнопку_\n\n' +
-    'Нажми кнопку ниже 👇',
-    {
-      parse_mode: 'Markdown',
-      ...keyboard,
-    }
-  );
+  ctx.reply('Love is...', keyboard);
 });
 
 // ============================================
@@ -93,14 +85,14 @@ bot.start((ctx) => {
 bot.action('generate', async (ctx) => {
   // СРАЗУ отвечаем Telegram что приняли нажатие (иначе таймаут 30 сек)
   try {
-    await ctx.answerCbQuery('Рисую вкладочку...');
+    await ctx.answerCbQuery();
   } catch (e) {
     console.warn('Не удалось ответить на callback:', e.message);
   }
 
   // Редактируем сообщение — показываем процесс
   try {
-    await ctx.editMessageText('🎨 Рисую вкладочку...\n\n⏳ Подожди 10-60 секунд');
+    await ctx.editMessageText('Рисую...');
   } catch (e) {
     console.warn('Не удалось отредактировать сообщение:', e.message);
   }
