@@ -9,7 +9,7 @@ Telegram-бот, который генерирует картинки в сти�
 3. Генерирует картинку в стиле оригинального вкладыша
 4. Отправляет тебе готовый вкладыш
 
-## 🚀 Быстрый старт
+## 🚀 Быстрый старт (локально)
 
 ### 1. Установи Node.js
 Скачай с [nodejs.org](https://nodejs.org/) (LTS версия)
@@ -35,19 +35,75 @@ GIGACHAT_CREDENTIALS=ключ_авторизации_в_Base64
 npm start
 ```
 
-## 🔑 Где взять ключи
+## 🌐 Деплой на Railway (бесплатно, 24/7)
 
-### Telegram Bot Token
+### Шаг 1: Получи токены
+
+**Telegram Bot Token:**
 1. Найди в Telegram бота **@BotFather**
 2. Отправь `/newbot`
 3. Придумай имя и username
 4. Скопируй токен
 
-### GigaChat Credentials
+**GigaChat Credentials:**
 1. Зайди на [developers.sber.ru/studio](https://developers.sber.ru/studio)
 2. Создай проект GigaChat API
 3. В разделе "Настройки API" нажми "Получить ключ"
 4. Скопируй Authorization Key (в Base64)
+
+### Шаг 2: Загрузи на GitHub
+
+1. Создай репозиторий на [github.com](https://github.com)
+2. Загрузи все файлы проекта (кроме `node_modules` и `.env`)
+3. Запуш код:
+```bash
+git init
+git add .
+git commit -m "Initial commit"
+git branch -M main
+git remote add origin https://github.com/ТВОЙ_ЮЗЕР/love-is-bot.git
+git push -u origin main
+```
+
+### Шаг 3: Подключи Railway
+
+1. Зайди на [railway.app](https://railway.app)
+2. Войди через GitHub
+3. Нажми **"New Project"** → **"Deploy from GitHub repo"**
+4. Выбери свой репозиторий `love-is-bot`
+
+### Шаг 4: Добавь переменные окружения
+
+В настройках проекта → **Variables** → добавь:
+```
+BOT_TOKEN=твой_токен_от_BotFather
+GIGACHAT_CREDENTIALS=твой_ключ_в_Base64
+```
+
+### Шаг 5: Готово! 🎉
+
+Railway автоматически:
+- Установит зависимости (`npm install`)
+- Запустит бота (`node bot.js`)
+- Будет держать его онлайн 24/7
+
+Проверь логи — должно появиться:
+```
+🤖 Бот запускается...
+🔑 GigaChat токен получен
+✅ Бот запущен!
+```
+
+## 📦 Структура проекта
+
+```
+├── bot.js              ← основной код бота
+├── package.json        ← зависимости
+├── Procfile            ← инструкция для Railway
+├── .env.example        ← шаблон для ключей
+├── .gitignore          ← игнор для git
+└── README.md           ← эта инструкция
+```
 
 ## 🎨 Что умеет бот
 
@@ -58,30 +114,19 @@ npm start
 - ✅ Текст на рисунке + подпись под картинкой
 - ✅ Бесконечная генерация — нажимай кнопку снова и снова
 
-## 📦 Технологии
-
-- **Node.js** + ES Modules
-- **Telegraf** — Telegram Bot Framework
-- **GigaChat SDK** — генерация изображений (Kandinsky)
-
 ## 💡 Советы
 
 - Нажимай кнопку много раз — каждый вкладыш уникален
 - Ситуации бывают разные: от романтичных до абсурдных
 - Если картинка не получилась — попробуй ещё раз
+- Бесплатный лимит Railway — $5 кредитов/месяц (хватит на тысячи генераций)
 
-## 🌐 Деплой (чтобы бот работал 24/7)
+## 🛠 Технологии
 
-### Railway (бесплатно)
-1. Загрузи проект на GitHub
-2. Подключи к [Railway](https://railway.app)
-3. Добавь переменные окружения (BOT_TOKEN, GIGACHAT_CREDENTIALS)
-4. Готово!
+- **Node.js** + ES Modules
+- **Telegraf** — Telegram Bot Framework
+- **GigaChat SDK** — генерация изображений (Kandinsky)
 
-### VPS
-```bash
-npm install -g pm2
-pm2 start bot.js --name love-is-bot
-pm2 save
-pm2 startup
-```
+## 📝 Лицензия
+
+MIT — делай что хочешь 🤘
