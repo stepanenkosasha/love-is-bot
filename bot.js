@@ -72,19 +72,19 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// УТИЛИТА: Сжатие картинки
+// УТИЛИТА: Сжатие картинки до 50KB
 // ============================================
 async function compressImage(buffer) {
   const originalSize = buffer.length;
   console.log(`📊 Оригинальный размер: ${(originalSize / 1024).toFixed(1)} KB`);
   
-  // Сжимаем JPEG до качества 60% и уменьшаем до 800px по большей стороне
+  // Сжимаем до 400px и качество 30% — должно быть ~30-50KB
   const compressed = await sharp(buffer)
-    .resize(800, 800, { 
+    .resize(400, 400, { 
       fit: 'inside',
       withoutEnlargement: true
     })
-    .jpeg({ quality: 60, mozjpeg: true })
+    .jpeg({ quality: 30, mozjpeg: true })
     .toBuffer();
   
   console.log(`✅ Сжатый размер: ${(compressed.length / 1024).toFixed(1)} KB (экономия ${((1 - compressed.length / originalSize) * 100).toFixed(0)}%)`);
@@ -117,41 +117,21 @@ bot.action('generate', async (ctx) => {
     console.warn('editMessageText error:', e.message);
   }
 
-  let heartbeat;
   try {
     console.log('🎨 Запрос к GigaChat...');
     const startTime = Date.now();
 
-    // Heartbeat — показываем что бот жив
-    heartbeat = setInterval(() => {
-      const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
-      console.log(`⏳ Жду ответ GigaChat... ${elapsed} сек`);
-    }, 15000);
+    // Запрос к GigaChat (одна попытка — не жжём лимит)
+    const resp = await Promise.race([
+      giga.chat({
+        messages: [{ role: 'user', content: PROMPT }],
+        function_call: 'auto',
+      }),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
+      )
+    ]);
 
-    // Запрос к GigaChat с retry (на случай 500 от Сбера)
-    let resp;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        console.log(`🔄 Попытка ${attempt}/3...`);
-        resp = await Promise.race([
-          giga.chat({
-            messages: [{ role: 'user', content: PROMPT }],
-            function_call: 'auto',
-          }),
-          new Promise((_, reject) => 
-            setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
-          )
-        ]);
-        break; // Успех — выходим из цикла
-      } catch (err) {
-        console.error(`❌ Попытка ${attempt} не удалась:`, err.message || err);
-        if (attempt === 3) throw err;
-        console.log('⏳ Жду 5 сек перед повтором...');
-        await new Promise(resolve => setTimeout(resolve, 5000));
-      }
-    }
-
-    clearInterval(heartbeat);
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     console.log(`✅ GigaChat ответил за ${elapsed} сек`);
 
@@ -185,9 +165,10 @@ bot.action('generate', async (ctx) => {
     // Отправка сжатой картинки в Telegram
     console.log('📤 Отправляю сжатую картинку в Telegram...');
     
+    // Пробуем через Telegraf
     for (let i = 1; i <= 3; i++) {
       try {
-        console.log(`📤 Попытка ${i}/3...`);
+        console.log(`📤 Попытка ${i}/3 (через Telegraf)...`);
         await ctx.replyWithPhoto(
           { source: buffer },
           {
@@ -199,7 +180,33 @@ bot.action('generate', async (ctx) => {
         break;
       } catch (error) {
         console.error(`❌ Попытка ${i} не удалась:`, error.message);
-        if (i === 3) throw error;
+        if (i === 3) {
+          // Если Telegraf не работает — пробуем напрямую через axios
+          console.log('🔄 Пробую через axios напрямую...');
+          try {
+            const FormData = (await import('form-data')).default;
+            const form = new FormData();
+            form.append('chat_id', ctx.chat.id);
+            form.append('photo', buffer, { filename: 'love-is.jpg', contentType: 'image/jpeg' });
+            form.append('caption', textCaption || 'Love is... 🤍');
+            
+            const axios = (await import('axios')).default;
+            await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, form, {
+              headers: form.getHeaders(),
+              timeout: 30000,
+              maxContentLength: Infinity,
+              maxBodyLength: Infinity,
+            });
+            console.log('✅ Отправлено через axios!');
+            
+            // Отправляем кнопку отдельно
+            await ctx.reply('Love is...', keyboard);
+            break;
+          } catch (axiosError) {
+            console.error('❌ Axios тоже не работает:', axiosError.message);
+            throw axiosError;
+          }
+        }
         await new Promise(resolve => setTimeout(resolve, 3000));
       }
     }
@@ -207,11 +214,22 @@ bot.action('generate', async (ctx) => {
     console.log('✅ Готово!');
   } catch (error) {
     if (heartbeat) clearInterval(heartbeat);
-    console.error('❌ Ошибка:', error);
-    console.error('❌ Message:', error.message);
-    console.error('❌ Status:', error.status || error.statusCode);
-    console.error('❌ Data:', JSON.stringify(error.data || error.response?.data, null, 2));
-    console.error('Stack:', error.stack);
+    
+    // Определяем тип ошибки
+    const status = error.status || error.response?.status || error.statusCode;
+    
+    if (status === 429) {
+      console.error('❌ Лимит GigaChat исчерпан (429 Too Many Requests)');
+      try { await ctx.deleteMessage(); } catch {}
+      await ctx.reply(
+        '⏳ Лимит генераций исчерпан.\n\nПодожди 5-10 минут и попробуй снова!',
+        keyboard
+      );
+      return;
+    }
+    
+    console.error('❌ Ошибка:', error.message || error);
+    console.error('❌ Status:', status);
     try { await ctx.deleteMessage(); } catch {}
     await ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
   }
