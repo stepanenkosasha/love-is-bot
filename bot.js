@@ -72,19 +72,19 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// УТИЛИТА: Сжатие картинки
+// УТИЛИТА: Сжатие картинки до 50KB
 // ============================================
 async function compressImage(buffer) {
   const originalSize = buffer.length;
   console.log(`📊 Оригинальный размер: ${(originalSize / 1024).toFixed(1)} KB`);
   
-  // Сжимаем JPEG до качества 60% и уменьшаем до 800px по большей стороне
+  // Сжимаем до 400px и качество 30% — должно быть ~30-50KB
   const compressed = await sharp(buffer)
-    .resize(800, 800, { 
+    .resize(400, 400, { 
       fit: 'inside',
       withoutEnlargement: true
     })
-    .jpeg({ quality: 60, mozjpeg: true })
+    .jpeg({ quality: 30, mozjpeg: true })
     .toBuffer();
   
   console.log(`✅ Сжатый размер: ${(compressed.length / 1024).toFixed(1)} KB (экономия ${((1 - compressed.length / originalSize) * 100).toFixed(0)}%)`);
@@ -185,9 +185,10 @@ bot.action('generate', async (ctx) => {
     // Отправка сжатой картинки в Telegram
     console.log('📤 Отправляю сжатую картинку в Telegram...');
     
+    // Пробуем через Telegraf
     for (let i = 1; i <= 3; i++) {
       try {
-        console.log(`📤 Попытка ${i}/3...`);
+        console.log(`📤 Попытка ${i}/3 (через Telegraf)...`);
         await ctx.replyWithPhoto(
           { source: buffer },
           {
@@ -199,7 +200,33 @@ bot.action('generate', async (ctx) => {
         break;
       } catch (error) {
         console.error(`❌ Попытка ${i} не удалась:`, error.message);
-        if (i === 3) throw error;
+        if (i === 3) {
+          // Если Telegraf не работает — пробуем напрямую через axios
+          console.log('🔄 Пробую через axios напрямую...');
+          try {
+            const FormData = (await import('form-data')).default;
+            const form = new FormData();
+            form.append('chat_id', ctx.chat.id);
+            form.append('photo', buffer, { filename: 'love-is.jpg', contentType: 'image/jpeg' });
+            form.append('caption', textCaption || 'Love is... 🤍');
+            
+            const axios = (await import('axios')).default;
+            await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, form, {
+              headers: form.getHeaders(),
+              timeout: 30000,
+              maxContentLength: Infinity,
+              maxBodyLength: Infinity,
+            });
+            console.log('✅ Отправлено через axios!');
+            
+            // Отправляем кнопку отдельно
+            await ctx.reply('Love is...', keyboard);
+            break;
+          } catch (axiosError) {
+            console.error('❌ Axios тоже не работает:', axiosError.message);
+            throw axiosError;
+          }
+        }
         await new Promise(resolve => setTimeout(resolve, 3000));
       }
     }
