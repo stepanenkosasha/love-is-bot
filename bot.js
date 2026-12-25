@@ -128,6 +128,9 @@ bot.action('generate', async (ctx) => {
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
       console.log(`⏳ Жду ответ GigaChat... ${elapsed} сек`);
     }, 15000);
+    
+    // Очищаем heartbeat при ошибке
+    const cleanup = () => clearInterval(heartbeat);
 
     const resp = await Promise.race([
       giga.chat({
@@ -185,7 +188,11 @@ bot.action('generate', async (ctx) => {
 
     console.log('✅ Готово!');
   } catch (error) {
-    console.error('❌ Ошибка:', error.message);
+    cleanup();
+    console.error('❌ Ошибка:', error);
+    console.error('❌ Message:', error.message);
+    console.error('❌ Status:', error.status || error.statusCode);
+    console.error('❌ Data:', JSON.stringify(error.data || error.response?.data, null, 2));
     console.error('Stack:', error.stack);
     try { await ctx.deleteMessage(); } catch {}
     await ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
