@@ -1,6 +1,7 @@
 import { Telegraf, Markup } from 'telegraf';
 import { GigaChat, detectImage } from 'gigachat';
 import { Agent } from 'node:https';
+import sharp from 'sharp';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -71,13 +72,24 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// УТИЛИТА: Сжатие картинки (если слишком большая)
+// УТИЛИТА: Сжатие картинки
 // ============================================
 async function compressImage(buffer) {
-  // Если картинка больше 500KB — пробуем отправить как есть
-  // Telegram сам сожмёт при отправке как photo
-  console.log(`📊 Размер: ${buffer.length} байт (${(buffer.length / 1024).toFixed(1)} KB)`);
-  return buffer;
+  const originalSize = buffer.length;
+  console.log(`📊 Оригинальный размер: ${(originalSize / 1024).toFixed(1)} KB`);
+  
+  // Сжимаем JPEG до качества 60% и уменьшаем до 800px по большей стороне
+  const compressed = await sharp(buffer)
+    .resize(800, 800, { 
+      fit: 'inside',
+      withoutEnlargement: true
+    })
+    .jpeg({ quality: 60, mozjpeg: true })
+    .toBuffer();
+  
+  console.log(`✅ Сжатый размер: ${(compressed.length / 1024).toFixed(1)} KB (экономия ${((1 - compressed.length / originalSize) * 100).toFixed(0)}%)`);
+  
+  return compressed;
 }
 
 // ============================================
@@ -170,39 +182,25 @@ bot.action('generate', async (ctx) => {
     // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    // Прямая отправка в Telegram как document (обходит ограничения на photo)
-    console.log('📤 Отправляю напрямую в Telegram...');
+    // Отправка сжатой картинки в Telegram
+    console.log('📤 Отправляю сжатую картинку в Telegram...');
     
-    // Пробуем отправить как document (не photo)
-    try {
-      await ctx.replyWithDocument(
-        { source: buffer, filename: 'love-is.jpg' },
-        {
-          caption: textCaption || 'Love is... 🤍',
-          ...keyboard,
-        }
-      );
-      console.log('✅ Отправлено как document!');
-    } catch (docError) {
-      console.error('❌ Document тоже не работает:', docError.message);
-      // Если document не сработал — пробуем photo с retry
-      for (let i = 1; i <= 3; i++) {
-        try {
-          console.log(`📤 Попытка photo ${i}/3...`);
-          await ctx.replyWithPhoto(
-            { source: buffer },
-            {
-              caption: textCaption || 'Love is... 🤍',
-              ...keyboard,
-            }
-          );
-          console.log('✅ Отправлено как photo!');
-          break;
-        } catch (photoError) {
-          console.error(`❌ Попытка ${i} не удалась:`, photoError.message);
-          if (i === 3) throw photoError;
-          await new Promise(resolve => setTimeout(resolve, 3000));
-        }
+    for (let i = 1; i <= 3; i++) {
+      try {
+        console.log(`📤 Попытка ${i}/3...`);
+        await ctx.replyWithPhoto(
+          { source: buffer },
+          {
+            caption: textCaption || 'Love is... 🤍',
+            ...keyboard,
+          }
+        );
+        console.log('✅ Картинка отправлена!');
+        break;
+      } catch (error) {
+        console.error(`❌ Попытка ${i} не удалась:`, error.message);
+        if (i === 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 3000));
       }
     }
 
