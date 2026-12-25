@@ -10,7 +10,9 @@
     "build": "node --check bot.js"
   },
   "dependencies": {
+    "axios": "^1.23.0",
     "dotenv": "^16.6.1",
+    "form-data": "^4.0.7",
     "gigachat": "^0.0.21",
     "telegraf": "^4.16.3"
   }
