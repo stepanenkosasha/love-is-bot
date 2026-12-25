@@ -2,6 +2,7 @@ import { Telegraf, Markup } from 'telegraf';
 import { GigaChat, detectImage } from 'gigachat';
 import { Agent } from 'node:https';
 import sharp from 'sharp';
+import axios from 'axios';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -18,6 +19,12 @@ if (!BOT_TOKEN) {
 
 if (!process.env.GIGACHAT_CREDENTIALS) {
   console.error('❌ GIGACHAT_CREDENTIALS не задан!');
+  process.exit(1);
+}
+
+const IMGBB_API_KEY = process.env.IMGBB_API_KEY;
+if (!IMGBB_API_KEY) {
+  console.error('❌ IMGBB_API_KEY не задан! Получи ключ на api.imgbb.com');
   process.exit(1);
 }
 
@@ -72,24 +79,42 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// УТИЛИТА: Сжатие картинки до 50KB
+// УТИЛИТА: Загрузка на imgbb.com
 // ============================================
-async function compressImage(buffer) {
+async function uploadToImgbb(buffer) {
   const originalSize = buffer.length;
-  console.log(`📊 Оригинальный размер: ${(originalSize / 1024).toFixed(1)} KB`);
+  console.log(`📊 Размер: ${(originalSize / 1024).toFixed(1)} KB`);
   
-  // Сжимаем до 400px и качество 30% — должно быть ~30-50KB
+  // Сжимаем до 800px и качество 70%
   const compressed = await sharp(buffer)
-    .resize(400, 400, { 
+    .resize(800, 800, { 
       fit: 'inside',
       withoutEnlargement: true
     })
-    .jpeg({ quality: 30, mozjpeg: true })
+    .jpeg({ quality: 70 })
     .toBuffer();
   
-  console.log(`✅ Сжатый размер: ${(compressed.length / 1024).toFixed(1)} KB (экономия ${((1 - compressed.length / originalSize) * 100).toFixed(0)}%)`);
+  console.log(`✅ Сжатый размер: ${(compressed.length / 1024).toFixed(1)} KB`);
   
-  return compressed;
+  // Конвертируем в base64
+  const base64 = compressed.toString('base64');
+  console.log('☁️ Загружаю на imgbb.com...');
+  
+  // Загружаем через JSON (не multipart — Render не блокирует)
+  const response = await axios.post('https://api.imgbb.com/1/upload', {
+    key: IMGBB_API_KEY,
+    image: base64,
+  }, {
+    timeout: 30000,
+  });
+  
+  if (response.data && response.data.success && response.data.data?.url) {
+    const url = response.data.data.url;
+    console.log('✅ URL:', url);
+    return url;
+  }
+  
+  throw new Error('imgbb upload failed: ' + JSON.stringify(response.data));
 }
 
 // ============================================
@@ -153,63 +178,24 @@ bot.action('generate', async (ctx) => {
       return;
     }
 
-    const buffer = await compressImage(Buffer.from(imageData.content, 'binary'));
+    const buffer = Buffer.from(imageData.content, 'binary');
 
     const textCaption = content
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
+    // Загружаем на imgbb.com (через base64 — JSON запрос, не multipart)
+    const imageUrl = await uploadToImgbb(buffer);
+
     // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    // Отправка сжатой картинки в Telegram
-    console.log('📤 Отправляю сжатую картинку в Telegram...');
-    
-    // Пробуем через Telegraf
-    for (let i = 1; i <= 3; i++) {
-      try {
-        console.log(`📤 Попытка ${i}/3 (через Telegraf)...`);
-        await ctx.replyWithPhoto(
-          { source: buffer },
-          {
-            caption: textCaption || 'Love is... 🤍',
-            ...keyboard,
-          }
-        );
-        console.log('✅ Картинка отправлена!');
-        break;
-      } catch (error) {
-        console.error(`❌ Попытка ${i} не удалась:`, error.message);
-        if (i === 3) {
-          // Если Telegraf не работает — пробуем напрямую через axios
-          console.log('🔄 Пробую через axios напрямую...');
-          try {
-            const FormData = (await import('form-data')).default;
-            const form = new FormData();
-            form.append('chat_id', ctx.chat.id);
-            form.append('photo', buffer, { filename: 'love-is.jpg', contentType: 'image/jpeg' });
-            form.append('caption', textCaption || 'Love is... 🤍');
-            
-            const axios = (await import('axios')).default;
-            await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, form, {
-              headers: form.getHeaders(),
-              timeout: 30000,
-              maxContentLength: Infinity,
-              maxBodyLength: Infinity,
-            });
-            console.log('✅ Отправлено через axios!');
-            
-            // Отправляем кнопку отдельно
-            await ctx.reply('Love is...', keyboard);
-            break;
-          } catch (axiosError) {
-            console.error('❌ Axios тоже не работает:', axiosError.message);
-            throw axiosError;
-          }
-        }
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-    }
+    // Отправляем URL в Telegram (маленький JSON запрос)
+    console.log('📤 Отправляю URL в Telegram...');
+    await ctx.replyWithPhoto(imageUrl, {
+      caption: textCaption || 'Love is... 🤍',
+      ...keyboard,
+    });
 
     console.log('✅ Готово!');
   } catch (error) {
