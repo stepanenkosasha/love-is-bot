@@ -11,7 +11,7 @@ dotenv.config();
 const BOT_TOKEN = process.env.BOT_TOKEN;
 
 if (!BOT_TOKEN) {
-  console.error('❌ BOT_TOKEN не задан! Создай .env файл');
+  console.error('❌ BOT_TOKEN не задан!');
   process.exit(1);
 }
 
@@ -23,15 +23,24 @@ if (!process.env.GIGACHAT_CREDENTIALS) {
 // ============================================
 // ИНИЦИАЛИЗАЦИЯ
 // ============================================
-const bot = new Telegraf(BOT_TOKEN);
-
-// Увеличиваем timeout для Telegram API (по умолчанию 30 сек — мало для генерации картинок)
-bot.telegram.options.testEnv = false;
+const bot = new Telegraf(BOT_TOKEN, {
+  handlerTimeout: 300000, // 5 минут на обработку одного update
+});
 
 const giga = new GigaChat({
-  timeout: 600, // 10 минут на генерацию
+  timeout: 600, // 10 минут на запрос к GigaChat
   model: 'GigaChat',
   httpsAgent: new Agent({ rejectUnauthorized: false }),
+});
+
+// Глобальный обработчик ошибок — чтобы бот НЕ падал
+bot.catch((err, ctx) => {
+  console.error('❌ Ошибка в боте:', err.message);
+  console.error('Stack:', err.stack);
+  
+  try {
+    ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
+  } catch {}
 });
 
 // Получаем токен при старте
@@ -42,7 +51,7 @@ giga.updateToken().then(() => {
 });
 
 // ============================================
-// ПРОМПТ (стиль вкладыша)
+// ПРОМПТ
 // ============================================
 const PROMPT = `Нарисуй вкладыш из жвачки "Love is..." в стиле 1990-х годов.
 
@@ -83,28 +92,34 @@ bot.start((ctx) => {
 // ============================================
 
 bot.action('generate', async (ctx) => {
-  // СРАЗУ отвечаем Telegram что приняли нажатие (иначе таймаут 30 сек)
+  // СРАЗУ отвечаем Telegram (иначе таймаут callback 30 сек)
   try {
     await ctx.answerCbQuery();
   } catch (e) {
-    console.warn('Не удалось ответить на callback:', e.message);
+    console.warn('answerCbQuery error:', e.message);
   }
 
-  // Редактируем сообщение — показываем процесс
+  // Показываем процесс
   try {
     await ctx.editMessageText('Рисую...');
   } catch (e) {
-    console.warn('Не удалось отредактировать сообщение:', e.message);
+    console.warn('editMessageText error:', e.message);
   }
 
   try {
     console.log('🎨 Запрос к GigaChat...');
     const startTime = Date.now();
 
-    const resp = await giga.chat({
-      messages: [{ role: 'user', content: PROMPT }],
-      function_call: 'auto',
-    });
+    // Запрос к GigaChat с явным timeout
+    const resp = await Promise.race([
+      giga.chat({
+        messages: [{ role: 'user', content: PROMPT }],
+        function_call: 'auto',
+      }),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('GigaChat timeout (120s)')), 120000)
+      )
+    ]);
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     console.log(`✅ GigaChat ответил за ${elapsed} сек`);
@@ -113,30 +128,24 @@ bot.action('generate', async (ctx) => {
     const detectedImage = detectImage(content);
 
     if (!detectedImage || !detectedImage.uuid) {
-      console.log('❌ Картинка не сгенерирована. Ответ:', content);
-      await ctx.reply(
-        '😔 Не получилось нарисовать... Попробуй ещё раз!',
-        keyboard
-      );
+      console.log('❌ Картинка не сгенерирована. Ответ:', content.substring(0, 200));
+      await ctx.reply('😔 Не получилось... Попробуй ещё раз!', keyboard);
       return;
     }
 
     console.log('📥 Скачиваю картинку:', detectedImage.uuid);
-
-    // Скачиваем картинку
     const imageData = await giga.getImage(detectedImage.uuid);
 
-    // Извлекаем текст ситуации из ответа
+    // Извлекаем текст
     const textCaption = content
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
-    // Удаляем сообщение "генерирую"
+    // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    console.log('📤 Отправляю картинку в Telegram...');
+    console.log('📤 Отправляю картинку...');
 
-    // Отправляем картинку + подпись + кнопка
     await ctx.replyWithPhoto(
       { source: Buffer.from(imageData.content, 'binary') },
       {
@@ -149,10 +158,7 @@ bot.action('generate', async (ctx) => {
   } catch (error) {
     console.error('❌ Ошибка генерации:', error.message);
     try { await ctx.deleteMessage(); } catch {}
-    await ctx.reply(
-      '❌ Ошибка... Попробуй ещё раз!',
-      keyboard
-    );
+    await ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
   }
 });
 
@@ -162,7 +168,6 @@ bot.action('generate', async (ctx) => {
 console.log('🤖 Бот запускается...');
 bot.launch();
 console.log('✅ Бот запущен!');
-console.log('📝 Одна команда: /start, одна кнопка: "Love is..."');
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
 process.once('SIGTERM', () => bot.stop('SIGTERM'));
