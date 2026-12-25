@@ -117,41 +117,21 @@ bot.action('generate', async (ctx) => {
     console.warn('editMessageText error:', e.message);
   }
 
-  let heartbeat;
   try {
     console.log('🎨 Запрос к GigaChat...');
     const startTime = Date.now();
 
-    // Heartbeat — показываем что бот жив
-    heartbeat = setInterval(() => {
-      const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
-      console.log(`⏳ Жду ответ GigaChat... ${elapsed} сек`);
-    }, 15000);
+    // Запрос к GigaChat (одна попытка — не жжём лимит)
+    const resp = await Promise.race([
+      giga.chat({
+        messages: [{ role: 'user', content: PROMPT }],
+        function_call: 'auto',
+      }),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
+      )
+    ]);
 
-    // Запрос к GigaChat с retry (на случай 500 от Сбера)
-    let resp;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        console.log(`🔄 Попытка ${attempt}/3...`);
-        resp = await Promise.race([
-          giga.chat({
-            messages: [{ role: 'user', content: PROMPT }],
-            function_call: 'auto',
-          }),
-          new Promise((_, reject) => 
-            setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
-          )
-        ]);
-        break; // Успех — выходим из цикла
-      } catch (err) {
-        console.error(`❌ Попытка ${attempt} не удалась:`, err.message || err);
-        if (attempt === 3) throw err;
-        console.log('⏳ Жду 5 сек перед повтором...');
-        await new Promise(resolve => setTimeout(resolve, 5000));
-      }
-    }
-
-    clearInterval(heartbeat);
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
     console.log(`✅ GigaChat ответил за ${elapsed} сек`);
 
@@ -234,11 +214,22 @@ bot.action('generate', async (ctx) => {
     console.log('✅ Готово!');
   } catch (error) {
     if (heartbeat) clearInterval(heartbeat);
-    console.error('❌ Ошибка:', error);
-    console.error('❌ Message:', error.message);
-    console.error('❌ Status:', error.status || error.statusCode);
-    console.error('❌ Data:', JSON.stringify(error.data || error.response?.data, null, 2));
-    console.error('Stack:', error.stack);
+    
+    // Определяем тип ошибки
+    const status = error.status || error.response?.status || error.statusCode;
+    
+    if (status === 429) {
+      console.error('❌ Лимит GigaChat исчерпан (429 Too Many Requests)');
+      try { await ctx.deleteMessage(); } catch {}
+      await ctx.reply(
+        '⏳ Лимит генераций исчерпан.\n\nПодожди 5-10 минут и попробуй снова!',
+        keyboard
+      );
+      return;
+    }
+    
+    console.error('❌ Ошибка:', error.message || error);
+    console.error('❌ Status:', status);
     try { await ctx.deleteMessage(); } catch {}
     await ctx.reply('❌ Ошибка... Попробуй ещё раз!', keyboard);
   }
