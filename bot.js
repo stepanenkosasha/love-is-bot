@@ -1,8 +1,6 @@
 import { Telegraf, Markup } from 'telegraf';
 import { GigaChat, detectImage } from 'gigachat';
 import { Agent } from 'node:https';
-import axios from 'axios';
-import FormData from 'form-data';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -73,27 +71,13 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// ЗАГРУЗКА НА CATBOX (бесплатный хостинг без регистрации)
+// УТИЛИТА: Сжатие картинки (если слишком большая)
 // ============================================
-async function uploadToCatbox(buffer) {
-  const form = new FormData();
-  form.append('reqtype', 'fileupload');
-  form.append('fileToUpload', buffer, {
-    filename: 'image.jpg',
-    contentType: 'image/jpeg',
-  });
-
-  const response = await axios.post('https://catbox.moe/user/api.php', form, {
-    headers: form.getHeaders(),
-    timeout: 60000,
-  });
-
-  const url = response.data?.trim();
-  if (url && url.startsWith('https://')) {
-    return url;
-  }
-
-  throw new Error('Catbox upload failed: ' + JSON.stringify(response.data));
+async function compressImage(buffer) {
+  // Если картинка больше 500KB — пробуем отправить как есть
+  // Telegram сам сожмёт при отправке как photo
+  console.log(`📊 Размер: ${buffer.length} байт (${(buffer.length / 1024).toFixed(1)} KB)`);
+  return buffer;
 }
 
 // ============================================
@@ -132,15 +116,28 @@ bot.action('generate', async (ctx) => {
       console.log(`⏳ Жду ответ GigaChat... ${elapsed} сек`);
     }, 15000);
 
-    const resp = await Promise.race([
-      giga.chat({
-        messages: [{ role: 'user', content: PROMPT }],
-        function_call: 'auto',
-      }),
-      new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
-      )
-    ]);
+    // Запрос к GigaChat с retry (на случай 500 от Сбера)
+    let resp;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        console.log(`🔄 Попытка ${attempt}/3...`);
+        resp = await Promise.race([
+          giga.chat({
+            messages: [{ role: 'user', content: PROMPT }],
+            function_call: 'auto',
+          }),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
+          )
+        ]);
+        break; // Успех — выходим из цикла
+      } catch (err) {
+        console.error(`❌ Попытка ${attempt} не удалась:`, err.message || err);
+        if (attempt === 3) throw err;
+        console.log('⏳ Жду 5 сек перед повтором...');
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    }
 
     clearInterval(heartbeat);
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -164,27 +161,50 @@ bot.action('generate', async (ctx) => {
       return;
     }
 
-    const buffer = Buffer.from(imageData.content, 'binary');
-    console.log('📦 Buffer:', buffer.length, 'байт');
+    const buffer = await compressImage(Buffer.from(imageData.content, 'binary'));
 
     const textCaption = content
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
-    // Загружаем на catbox.moe (бесплатный хостинг без регистрации)
-    console.log('☁️ Загружаю на catbox.moe...');
-    const imageUrl = await uploadToCatbox(buffer);
-    console.log('✅ URL:', imageUrl);
-
     // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    // Отправляем по URL (маленький запрос — не обрывается)
-    console.log('📤 Отправляю по URL...');
-    await ctx.replyWithPhoto(imageUrl, {
-      caption: textCaption || 'Love is... 🤍',
-      ...keyboard,
-    });
+    // Прямая отправка в Telegram как document (обходит ограничения на photo)
+    console.log('📤 Отправляю напрямую в Telegram...');
+    
+    // Пробуем отправить как document (не photo)
+    try {
+      await ctx.replyWithDocument(
+        { source: buffer, filename: 'love-is.jpg' },
+        {
+          caption: textCaption || 'Love is... 🤍',
+          ...keyboard,
+        }
+      );
+      console.log('✅ Отправлено как document!');
+    } catch (docError) {
+      console.error('❌ Document тоже не работает:', docError.message);
+      // Если document не сработал — пробуем photo с retry
+      for (let i = 1; i <= 3; i++) {
+        try {
+          console.log(`📤 Попытка photo ${i}/3...`);
+          await ctx.replyWithPhoto(
+            { source: buffer },
+            {
+              caption: textCaption || 'Love is... 🤍',
+              ...keyboard,
+            }
+          );
+          console.log('✅ Отправлено как photo!');
+          break;
+        } catch (photoError) {
+          console.error(`❌ Попытка ${i} не удалась:`, photoError.message);
+          if (i === 3) throw photoError;
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+      }
+    }
 
     console.log('✅ Готово!');
   } catch (error) {
