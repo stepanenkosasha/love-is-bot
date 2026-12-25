@@ -30,7 +30,6 @@ const bot = new Telegraf(BOT_TOKEN, {
 });
 
 const giga = new GigaChat({
-  baseUrl: 'https://api.giga.chat/api/v1',
   timeout: 600,
   model: 'GigaChat',
   httpsAgent: new Agent({ rejectUnauthorized: false }),
@@ -74,27 +73,26 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// ЗАГРУЗКА НА CATBOX (бесплатный хостинг без регистрации)
+// ЗАГРУЗКА НА TMPFILES (бесплатный хостинг без регистрации)
 // ============================================
-async function uploadToCatbox(buffer) {
+async function uploadToTmpfiles(buffer) {
   const form = new FormData();
-  form.append('reqtype', 'fileupload');
-  form.append('fileToUpload', buffer, {
+  form.append('file', buffer, {
     filename: 'image.jpg',
     contentType: 'image/jpeg',
   });
 
-  const response = await axios.post('https://catbox.moe/user/api.php', form, {
+  const response = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
     headers: form.getHeaders(),
     timeout: 60000,
   });
 
-  const url = response.data?.trim();
-  if (url && url.startsWith('https://')) {
-    return url;
+  if (response.data && response.data.status === 'success' && response.data.data?.url) {
+    // tmpfiles.org возвращает URL вида https://tmpfiles.org/dl/12345/image.jpg
+    return response.data.data.url;
   }
 
-  throw new Error('Catbox upload failed: ' + JSON.stringify(response.data));
+  throw new Error('Tmpfiles upload failed: ' + JSON.stringify(response.data));
 }
 
 // ============================================
@@ -185,9 +183,9 @@ bot.action('generate', async (ctx) => {
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
-    // Загружаем на catbox.moe (бесплатный хостинг без регистрации)
-    console.log('☁️ Загружаю на catbox.moe...');
-    const imageUrl = await uploadToCatbox(buffer);
+    // Загружаем на tmpfiles.org (бесплатный хостинг без регистрации)
+    console.log('☁️ Загружаю на tmpfiles.org...');
+    const imageUrl = await uploadToTmpfiles(buffer);
     console.log('✅ URL:', imageUrl);
 
     // Удаляем "Рисую..."
