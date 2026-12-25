@@ -30,6 +30,7 @@ const bot = new Telegraf(BOT_TOKEN, {
 });
 
 const giga = new GigaChat({
+  baseUrl: 'https://api.giga.chat/api/v1',
   timeout: 600,
   model: 'GigaChat',
   httpsAgent: new Agent({ rejectUnauthorized: false }),
@@ -132,15 +133,28 @@ bot.action('generate', async (ctx) => {
       console.log(`⏳ Жду ответ GigaChat... ${elapsed} сек`);
     }, 15000);
 
-    const resp = await Promise.race([
-      giga.chat({
-        messages: [{ role: 'user', content: PROMPT }],
-        function_call: 'auto',
-      }),
-      new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
-      )
-    ]);
+    // Запрос к GigaChat с retry (на случай 500 от Сбера)
+    let resp;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        console.log(`🔄 Попытка ${attempt}/3...`);
+        resp = await Promise.race([
+          giga.chat({
+            messages: [{ role: 'user', content: PROMPT }],
+            function_call: 'auto',
+          }),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error('GigaChat timeout (180s)')), 180000)
+          )
+        ]);
+        break; // Успех — выходим из цикла
+      } catch (err) {
+        console.error(`❌ Попытка ${attempt} не удалась:`, err.message || err);
+        if (attempt === 3) throw err;
+        console.log('⏳ Жду 5 сек перед повтором...');
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    }
 
     clearInterval(heartbeat);
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
