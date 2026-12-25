@@ -1,8 +1,6 @@
 import { Telegraf, Markup } from 'telegraf';
 import { GigaChat, detectImage } from 'gigachat';
 import { Agent } from 'node:https';
-import axios from 'axios';
-import FormData from 'form-data';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -73,26 +71,13 @@ const keyboard = Markup.inlineKeyboard([
 ]);
 
 // ============================================
-// ЗАГРУЗКА НА TMPFILES (бесплатный хостинг без регистрации)
+// УТИЛИТА: Сжатие картинки (если слишком большая)
 // ============================================
-async function uploadToTmpfiles(buffer) {
-  const form = new FormData();
-  form.append('file', buffer, {
-    filename: 'image.jpg',
-    contentType: 'image/jpeg',
-  });
-
-  const response = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
-    headers: form.getHeaders(),
-    timeout: 60000,
-  });
-
-  if (response.data && response.data.status === 'success' && response.data.data?.url) {
-    // tmpfiles.org возвращает URL вида https://tmpfiles.org/dl/12345/image.jpg
-    return response.data.data.url;
-  }
-
-  throw new Error('Tmpfiles upload failed: ' + JSON.stringify(response.data));
+async function compressImage(buffer) {
+  // Если картинка больше 500KB — пробуем отправить как есть
+  // Telegram сам сожмёт при отправке как photo
+  console.log(`📊 Размер: ${buffer.length} байт (${(buffer.length / 1024).toFixed(1)} KB)`);
+  return buffer;
 }
 
 // ============================================
@@ -176,27 +161,50 @@ bot.action('generate', async (ctx) => {
       return;
     }
 
-    const buffer = Buffer.from(imageData.content, 'binary');
-    console.log('📦 Buffer:', buffer.length, 'байт');
+    const buffer = await compressImage(Buffer.from(imageData.content, 'binary'));
 
     const textCaption = content
       .replace(/<img\s+src="[^"]+"\s+fuse="true"\s*\/?>/g, '')
       .trim();
 
-    // Загружаем на tmpfiles.org (бесплатный хостинг без регистрации)
-    console.log('☁️ Загружаю на tmpfiles.org...');
-    const imageUrl = await uploadToTmpfiles(buffer);
-    console.log('✅ URL:', imageUrl);
-
     // Удаляем "Рисую..."
     try { await ctx.deleteMessage(); } catch {}
 
-    // Отправляем по URL (маленький запрос — не обрывается)
-    console.log('📤 Отправляю по URL...');
-    await ctx.replyWithPhoto(imageUrl, {
-      caption: textCaption || 'Love is... 🤍',
-      ...keyboard,
-    });
+    // Прямая отправка в Telegram как document (обходит ограничения на photo)
+    console.log('📤 Отправляю напрямую в Telegram...');
+    
+    // Пробуем отправить как document (не photo)
+    try {
+      await ctx.replyWithDocument(
+        { source: buffer, filename: 'love-is.jpg' },
+        {
+          caption: textCaption || 'Love is... 🤍',
+          ...keyboard,
+        }
+      );
+      console.log('✅ Отправлено как document!');
+    } catch (docError) {
+      console.error('❌ Document тоже не работает:', docError.message);
+      // Если document не сработал — пробуем photo с retry
+      for (let i = 1; i <= 3; i++) {
+        try {
+          console.log(`📤 Попытка photo ${i}/3...`);
+          await ctx.replyWithPhoto(
+            { source: buffer },
+            {
+              caption: textCaption || 'Love is... 🤍',
+              ...keyboard,
+            }
+          );
+          console.log('✅ Отправлено как photo!');
+          break;
+        } catch (photoError) {
+          console.error(`❌ Попытка ${i} не удалась:`, photoError.message);
+          if (i === 3) throw photoError;
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+      }
+    }
 
     console.log('✅ Готово!');
   } catch (error) {
